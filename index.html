@@ -1235,7 +1235,24 @@ html[data-theme="paper"] .home-logo {
 /* Fix overflow & responsive header */
 .topbar-inner {
   gap: 10px;
-  overflow: hidden;
+  overflow: visible;
+  max-width: 1600px;
+}
+/* Desktop-Fix: alle Tabs sichtbar bzw. scrollbar statt abgeschnitten */
+.brand { flex-shrink: 0; }
+.nav-tabs {
+  flex: 1 1 auto; min-width: 0;
+  justify-content: flex-start;
+  justify-content: safe center;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none;
+}
+.nav-tabs::-webkit-scrollbar { display: none; }
+.nav-tab { white-space: nowrap; flex-shrink: 0; padding: 7px 11px; }
+@media (max-width: 1700px) { .brand small { display: none; } }
+@media (min-width: 721px) and (max-width: 1180px) {
+  .streak-pill { display: none; }
+  .nav-tab { padding: 7px 9px; font-size: 13px; }
 }
 .top-actions {
   flex-shrink: 0;
@@ -2164,6 +2181,7 @@ function setView(view) {
   currentView = view;
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${view}`));
   document.querySelectorAll(".nav-tab, .bnav-btn").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  try { document.querySelectorAll(".nav-tab.active, .bnav-btn.active").forEach(b => { if (b.offsetParent) b.scrollIntoView({ inline: "nearest", block: "nearest" }); }); } catch (_) {}
   if (view === "learn") renderLearn();
   if (view === "practice") renderPractice();
   if (view === "sources") renderSources();
