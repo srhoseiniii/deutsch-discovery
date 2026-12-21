@@ -1,0 +1,19 @@
+{
+  "name": "Deutsch Discovery",
+  "short_name": "Deutsch Discovery",
+  "description": "Deutsch lernen · A1 bis C1",
+  "start_url": "/deutsch-discovery/",
+  "scope": "/deutsch-discovery/",
+  "display": "standalone",
+  "background_color": "#0B132B",
+  "theme_color": "#0B132B",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
