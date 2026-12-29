@@ -3556,6 +3556,7 @@ function initApp() {
   try {
     applyTheme();
     updateStreakPill();
+    try { renderHomeQuote(); } catch (_) {}   // Zitat der Startseite sofort passend zum Vorlesen anzeigen
     renderSources();
   } catch (err) {
     console.error("Deutsch Discovery init error:", err);
