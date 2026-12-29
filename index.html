@@ -1578,6 +1578,20 @@ html[data-theme="paper"] .home-logo {
       </div>
       <div id="remindersList"></div>
       <div class="divider"></div>
+      <div class="row-inline" style="justify-content:space-between; gap:10px; align-items:flex-end">
+        <div class="field" style="flex:1 1 220px">
+          <label for="remLangSelect">Sprache des Motivationsspruchs</label>
+          <select class="select" id="remLangSelect" style="width:100%">
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+            <option value="fa">فارسی</option>
+          </select>
+        </div>
+        <button type="button" class="btn btn-sm" id="testRemBtn">🔔 Testen</button>
+      </div>
+      <p id="remPreview" style="font-size:13px; color:var(--text-soft); margin:10px 0 14px"></p>
+      <button type="button" class="btn btn-primary btn-sm" id="icsRemBtn">📅 Als Alarm im Handy-Kalender speichern (.ics)</button>
+      <div class="divider"></div>
       <div class="row-inline" style="justify-content:space-between; gap:10px">
         <div class="field" style="flex:1 1 240px">
           <label for="ttsVoiceSelect">Vorlesestimme (Deutsch / TTS)</label>
@@ -1586,7 +1600,7 @@ html[data-theme="paper"] .home-logo {
         <button type="button" class="btn btn-sm" id="testTtsBtn">🔊 Testen</button>
       </div>
       <p style="font-size:12px; color:var(--text-soft); margin-top:14px">
-        Browser-Benachrichtigungen werden ausgelöst, solange Deutsch Discovery in einem Tab geöffnet ist. Auf Android kannst du diese Datei im Browser zum Startbildschirm hinzufügen.
+        Die Hinweise in der App erscheinen nur, solange Deutsch Discovery offen ist. Für einen echten Alarm, der auch bei geschlossener App klingelt, speichere deine Uhrzeiten mit dem Knopf „Als Alarm im Handy-Kalender speichern“: Die .ics-Datei legt tägliche Termine mit Alarm in deinem Kalender an (der Spruch ist dort fest).
       </p>
     </div>
 </section>
@@ -1768,6 +1782,8 @@ const defaultState = {
     { id: "r2", time: "19:30", enabled: true }
   ],
   ttsRate: 1.0,
+  reminderLang: "de",
+  firedMap: {},
   learnSource: "all",
   learnSubcat: "all",
   dueOnly: false,
@@ -2011,6 +2027,11 @@ if ("speechSynthesis" in window) {
   });
 }
 
+// Beim allerersten Tippen/Klicken die Stimmenliste anstoßen (auf dem Handy lädt sie oft erst dann)
+document.addEventListener("pointerdown", () => {
+  try { if ("speechSynthesis" in window) { window.speechSynthesis.getVoices(); refreshTtsVoices(); } } catch (_) {}
+}, { once: true, passive: true, capture: true });
+
 function pickGermanVoice() {
   const voices = refreshTtsVoices();
   if (!voices.length) return null;
@@ -2086,8 +2107,9 @@ function speak(text) {
 
   const trySpeak = (attempt) => {
     const deVoice = pickGermanVoice();
-    if (!deVoice && attempt < 3) {
-      _ttsTimer = setTimeout(() => trySpeak(attempt + 1), 220);
+    if (!deVoice && attempt < 10) {
+      try { window.speechSynthesis.getVoices(); } catch (_) {}
+      _ttsTimer = setTimeout(() => trySpeak(attempt + 1), 250);
       return;
     }
     if (!deVoice) {
@@ -2204,6 +2226,16 @@ function resolveMistake(cardId) {
   saveState();
 }
 
+/* Startseite: Buttons genau einmal beim Laden binden (nicht erst in setView, sonst tun sie beim ersten Öffnen nichts und werden später mehrfach gebunden) */
+(function bindHomeButtons() {
+  const hNext = document.getElementById("homeQuoteNextBtn");
+  if (hNext) hNext.addEventListener("click", () => { _homeQuoteIdx = (_homeQuoteIdx + 1) % TRILINGUAL_QUOTES.length; renderHomeQuote(); });
+  const hSpeak = document.getElementById("homeQuoteSpeakBtn");
+  if (hSpeak) hSpeak.addEventListener("click", () => { const q = TRILINGUAL_QUOTES[_homeQuoteIdx % TRILINGUAL_QUOTES.length]; speak(q.de); });
+  const hGo = document.getElementById("homeStartLearnBtn");
+  if (hGo) hGo.addEventListener("click", () => { setView("sources"); });
+})();
+
 function setView(view) {
   currentView = view;
   document.querySelectorAll(".view").forEach(v => v.classList.toggle("active", v.id === `view-${view}`));
@@ -2218,12 +2250,6 @@ function setView(view) {
       box.innerHTML = `<div class="home-q-line"><div class="home-q-lang">Deutsch</div><div class="home-q-de">„Es ist nicht genug zu wissen, man muss auch anwenden.“</div></div><div class="home-q-line"><div class="home-q-lang">English</div><div class="home-q-en">“Knowing is not enough; we must apply.”</div></div><div class="home-q-line"><div class="home-q-lang">فارسی</div><div class="home-q-fa">«دانستن کافی نیست، باید به کار بست.»</div></div>`;
     }
   }
-  const hNext = document.getElementById("homeQuoteNextBtn");
-  if (hNext) hNext.addEventListener("click", () => { _homeQuoteIdx = (_homeQuoteIdx + 1) % TRILINGUAL_QUOTES.length; renderHomeQuote(); });
-  const hSpeak = document.getElementById("homeQuoteSpeakBtn");
-  if (hSpeak) hSpeak.addEventListener("click", () => { const q = TRILINGUAL_QUOTES[_homeQuoteIdx % TRILINGUAL_QUOTES.length]; speak(q.de); });
-  const hGo = document.getElementById("homeStartLearnBtn");
-  if (hGo) hGo.addEventListener("click", () => { setView("sources"); if (typeof renderSources === "function") renderSources(); });
   renderSources();
   if (view === "progress") renderProgress();
   if (view === "reminders") renderReminders();
@@ -3312,8 +3338,13 @@ function renderReminders() {
     testBtn.addEventListener("click", () => speak("Das ist ein Test der deutschen Vorlesestimme."));
   }
 
+  const _ls = document.getElementById("remLangSelect"); if (_ls) _ls.value = state.reminderLang || "de";
+  queueNativeSchedule(false);
+  const _ics = document.getElementById("icsRemBtn"); if (_ics) _ics.style.display = nativeLN() ? "none" : "";
+  try { updateRemPreview(); } catch (_) {}
   const permBtn = document.getElementById("notifPermBtn");
-  if (!("Notification" in window)) permBtn.textContent = "Nicht unterstützt";
+  if (nativeLN()) permBtn.textContent = "Alarme aktivieren";
+  else if (!("Notification" in window)) permBtn.textContent = "Nicht unterstützt";
   else if (Notification.permission === "granted") permBtn.textContent = "Erlaubnis erteilt ✓";
   else if (Notification.permission === "denied") permBtn.textContent = "Blockiert im Browser";
   else permBtn.textContent = "Browser-Benachrichtigungen";
@@ -3323,36 +3354,202 @@ document.getElementById("addRemBtn").addEventListener("click", () => {
   const t = document.getElementById("newRemTime").value;
   if (!t) return;
   if (state.reminders.some(r => r.time === t)) { toast("Diese Uhrzeit existiert bereits."); return; }
-  state.reminders.push({ id: `r-${Date.now()}`, time: t, enabled: true });
+  const newRem = { id: `r-${Date.now()}`, time: t, enabled: true };
+  state.reminders.push(newRem);
+  { const [hh, mm] = t.split(":").map(Number); const tt = new Date(); tt.setHours(hh, mm, 0, 0);
+    if (tt <= new Date()) { state.firedMap = state.firedMap || {}; state.firedMap[newRem.id] = todayStr(); } }
   state.reminders.sort((a, b) => a.time.localeCompare(b.time));
   saveState(); renderReminders();
   toast(`Erinnerung um ${t} Uhr hinzugefügt.`);
 });
 
 document.getElementById("notifPermBtn").addEventListener("click", async () => {
+  if (nativeLN()) {
+    const ok = await scheduleNativeReminders(true);
+    toast(ok ? "Alarme sind geplant – sie klingeln auch bei geschlossener App." : "Keine Erlaubnis für Benachrichtigungen erteilt.");
+    return;
+  }
   if (!("Notification" in window)) { toast("Dein Browser unterstützt keine Benachrichtigungen."); return; }
   const res = await Notification.requestPermission();
   renderReminders();
   toast(res === "granted" ? "Benachrichtigungen aktiviert." : "Keine Erlaubnis erteilt.");
 });
 
-/* Reminder ticker */
-setInterval(() => {
+/* ===== Erinnerungen: Sprüche, Benachrichtigung, Kalender-Alarm ===== */
+const REMINDER_I18N = {
+  de: { rtl: false, locale: "de-DE", title: "Deutsch Discovery · Zeit zum Wiederholen",
+    due: n => n > 0 ? `${n} Wörter warten auf dich.` : "Heute ist nichts fällig – schau trotzdem kurz rein!",
+    quotes: ["Jeden Tag ein bisschen – so wächst dein Deutsch.", "Fünf Minuten heute sind besser als eine Stunde nie.", "Kleine Schritte führen weit.", "Du bist weiter, als du denkst. Weiter so!", "Wiederholung macht aus Wörtern Wissen.", "Dranbleiben schlägt Perfektion.", "Das Wort von heute ist das Selbstvertrauen von morgen.", "Jedes Wort bringt dich näher ans Ziel.", "Dein zukünftiges Ich sagt danke.", "Los geht's – ein kurzer Durchgang reicht!"] },
+  en: { rtl: false, locale: "en-US", title: "Deutsch Discovery · Time to review",
+    due: n => n > 0 ? `${n} words are waiting for you.` : "Nothing due today – take a quick look anyway!",
+    quotes: ["A little every day makes your German grow.", "Five minutes today beat an hour never.", "Small steps go a long way.", "You've come further than you think. Keep going!", "Repetition turns words into knowledge.", "Consistency beats perfection.", "Today's word is tomorrow's confidence.", "Every word brings you closer to your goal.", "Your future self will thank you.", "Let's go – one short round is enough!"] },
+  fa: { rtl: true, locale: "fa-IR", title: "Deutsch Discovery · وقت مرور",
+    due: n => n > 0 ? `${n} کلمه منتظر مرور شماست.` : "امروز چیزی برای مرور نیست؛ ولی یک سر بزن!",
+    quotes: ["هر روز کمی؛ آلمانی‌ات همین‌طور رشد می‌کند.", "پنج دقیقه امروز بهتر از یک ساعتِ هرگز است.", "قدم‌های کوچک، راه‌های دور را طی می‌کنند.", "از آنچه فکر می‌کنی جلوتر آمده‌ای. ادامه بده!", "مرور، کلمه را به دانش تبدیل می‌کند.", "پشتکار از کمال‌گرایی مهم‌تر است.", "کلمه‌ی امروز، اعتمادبه‌نفسِ فرداست.", "هر کلمه تو را به هدفت نزدیک‌تر می‌کند.", "خودِ آینده‌ات از تو تشکر می‌کند.", "بزن بریم؛ یک دور کوتاه کافی است!"] },
+};
+function remLang() { return REMINDER_I18N[state.reminderLang] || REMINDER_I18N.de; }
+if (!REMINDER_I18N[state.reminderLang]) state.reminderLang = "de"; // alte Auswahl (z. B. ar/tr) zurücksetzen
+function dueCardCount() {
+  try { return getAllSources().flatMap(s => s.cards).filter(c => isDue(c.id)).length; } catch (_) { return 0; }
+}
+
+async function showSystemNotification(title, opts) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return false;
+  // Android/Chrome erlaubt "new Notification" nicht; dort geht es nur über einen Service Worker.
+  try {
+    if (navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && reg.showNotification) { await reg.showNotification(title, opts); return true; }
+    }
+  } catch (_) {}
+  try { new Notification(title, opts); return true; } catch (_) {}
+  return false;
+}
+
+async function fireReminder(label) {
+  const L = remLang();
+  const quote = pickRandom(L.quotes);
+  const body = `${L.due(dueCardCount())}\n${quote}`;
+  toast(`${label ? label + " · " : ""}${quote}`);
+  try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (_) {}
+  return showSystemNotification(L.title, { body, lang: (L.locale || "de").split("-")[0], dir: L.rtl ? "rtl" : "ltr", tag: "dd-reminder", renotify: true });
+}
+
+function checkReminders() {
   const now = new Date();
-  const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-  const key = `${todayStr()} ${hhmm}`;
-  if (state.lastFiredMin === key) return;
-  const hit = state.reminders.find(r => r.enabled && r.time === hhmm);
-  if (!hit) return;
-  state.lastFiredMin = key; saveState();
-  const q = pickRandom(QUOTES);
-  const due = getAllSources().flatMap(s => s.cards).filter(c => isDue(c.id)).length;
-  const body = `${due} Karten warten auf dich. „${q.text}“`;
-  toast(`Lernzeit (${hhmm} Uhr): ${due} Karten fällig!`);
-  if ("Notification" in window && Notification.permission === "granted") {
-    new Notification("Deutsch Discovery · Zeit zum Wiederholen", { body });
+  const today = todayStr();
+  if (!state.firedMap || typeof state.firedMap !== "object") state.firedMap = {};
+  let fired = null;
+  for (const r of state.reminders) {
+    if (!r.enabled || !/^\d{2}:\d{2}$/.test(r.time || "")) continue;
+    const [h, m] = r.time.split(":").map(Number);
+    const t = new Date(); t.setHours(h, m, 0, 0);
+    const diffMin = (now - t) / 60000;
+    // Auch verpasste Zeiten (App war im Hintergrund) bis 90 Min danach nachholen, aber nur einmal pro Tag
+    if (diffMin >= 0 && diffMin <= 90 && state.firedMap[r.id] !== today) {
+      state.firedMap[r.id] = today;
+      fired = r;
+    }
   }
-}, 25000);
+  if (fired) { saveState(); fireReminder(`${fired.time} Uhr`); }
+}
+setInterval(checkReminders, 20000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkReminders(); });
+window.addEventListener("focus", checkReminders);
+setTimeout(checkReminders, 2000);
+
+/* ---- Native Alarme (nur wenn die App als APK mit Capacitor + @capacitor/local-notifications gebaut wird) ---- */
+function nativeLN() {
+  try {
+    const cap = window.Capacitor;
+    if (cap && (!cap.isNativePlatform || cap.isNativePlatform()) && cap.Plugins && cap.Plugins.LocalNotifications) return cap.Plugins.LocalNotifications;
+  } catch (_) {}
+  return null;
+}
+let _nativeSig = "", _nativeTimer = null;
+async function scheduleNativeReminders(force) {
+  const LN = nativeLN();
+  if (!LN) return false;
+  const active = state.reminders.filter(r => r.enabled && /^\d{2}:\d{2}$/.test(r.time || ""));
+  const sig = JSON.stringify([state.reminderLang, active.map(r => r.time)]) + todayStr();
+  if (!force && sig === _nativeSig) return true;
+  try {
+    let perm = await LN.checkPermissions();
+    if (perm.display !== "granted") perm = await LN.requestPermissions();
+    if (perm.display !== "granted") return false;
+    const pend = await LN.getPending();
+    const old = (pend && pend.notifications || []).filter(n => n.id >= 100000).map(n => ({ id: n.id }));
+    if (old.length) await LN.cancel({ notifications: old });
+    const L = remLang(), now = new Date(), list = [];
+    active.forEach((r, ri) => {
+      const [h, m] = r.time.split(":").map(Number);
+      for (let d = 0; d < 21; d++) {          // die nächsten 21 Tage, jeden Tag mit anderem Spruch
+        const at = new Date(); at.setDate(at.getDate() + d); at.setHours(h, m, 0, 0);
+        if (at <= now) continue;
+        list.push({ id: 100000 + ri * 100 + d, title: L.title, body: L.quotes[(at.getDate() + ri * 3 + d) % L.quotes.length], schedule: { at, allowWhileIdle: true } });
+      }
+    });
+    if (list.length) await LN.schedule({ notifications: list });
+    _nativeSig = sig;
+    return true;
+  } catch (e) { console.error("Native Erinnerungen:", e); return false; }
+}
+function queueNativeSchedule(force) {
+  if (!nativeLN()) return;
+  clearTimeout(_nativeTimer);
+  _nativeTimer = setTimeout(() => scheduleNativeReminders(force), 600);
+}
+setTimeout(() => queueNativeSchedule(true), 2500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) queueNativeSchedule(false); });
+
+function updateRemPreview() {
+  const L = remLang();
+  const el = document.getElementById("remPreview");
+  if (!el) return;
+  el.textContent = L.quotes[new Date().getDate() % L.quotes.length];
+  el.dir = L.rtl ? "rtl" : "ltr";
+  el.style.textAlign = L.rtl ? "right" : "left";
+}
+
+function icsEscape(t) { return String(t).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n"); }
+function icsFold(line) {
+  const enc = new TextEncoder(); const out = []; let cur = "", bytes = 0;
+  for (const ch of line) {
+    const b = enc.encode(ch).length;
+    if (bytes + b > 72) { out.push(cur); cur = " " + ch; bytes = 1 + b; } else { cur += ch; bytes += b; }
+  }
+  out.push(cur);
+  return out.join("\r\n");
+}
+function buildRemindersIcs() {
+  const L = remLang();
+  const pad = n => String(n).padStart(2, "0");
+  const fmt = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+  const now = new Date();
+  const stamp = `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}T${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}Z`;
+  const rows = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Deutsch Discovery//Erinnerungen//DE", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+  state.reminders.filter(r => r.enabled && /^\d{2}:\d{2}$/.test(r.time || "")).forEach((r, i) => {
+    const [h, m] = r.time.split(":").map(Number);
+    const start = new Date(); start.setHours(h, m, 0, 0);
+    if (start <= now) start.setDate(start.getDate() + 1);
+    const end = new Date(start.getTime() + 10 * 60000);
+    const quote = L.quotes[(new Date().getDate() + i * 3) % L.quotes.length];
+    rows.push("BEGIN:VEVENT", `UID:dd-${r.id}-${Date.now()}@deutsch-discovery`, `DTSTAMP:${stamp}`, `DTSTART:${fmt(start)}`, `DTEND:${fmt(end)}`, "RRULE:FREQ=DAILY",
+      `SUMMARY:${icsEscape(L.title)}`, `DESCRIPTION:${icsEscape(quote)}`,
+      "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsEscape(quote)}`, "TRIGGER:PT0M", "END:VALARM", "END:VEVENT");
+  });
+  rows.push("END:VCALENDAR");
+  return rows.map(icsFold).join("\r\n") + "\r\n";
+}
+
+(function bindReminderExtras() {
+  const langSel = document.getElementById("remLangSelect");
+  if (langSel) {
+    langSel.value = state.reminderLang || "de";
+    langSel.addEventListener("change", () => { state.reminderLang = langSel.value; saveState(); updateRemPreview(); toast("Sprache der Erinnerung gespeichert."); });
+  }
+  updateRemPreview();
+  const testBtn = document.getElementById("testRemBtn");
+  if (testBtn) testBtn.addEventListener("click", async () => {
+    if ("Notification" in window && Notification.permission === "default") {
+      try { await Notification.requestPermission(); } catch (_) {}
+      renderReminders();
+    }
+    const ok = await fireReminder("Test");
+    if (!ok) toast("Systembenachrichtigung nicht möglich (Erlaubnis fehlt oder Browser unterstützt sie hier nicht). Nutze den Kalender-Alarm.");
+  });
+  const icsBtn = document.getElementById("icsRemBtn");
+  if (icsBtn) icsBtn.addEventListener("click", () => {
+    if (!state.reminders.some(r => r.enabled)) { toast("Keine aktive Uhrzeit vorhanden."); return; }
+    const blob = new Blob([buildRemindersIcs()], { type: "text/calendar;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "Deutsch-Discovery-Erinnerungen.ics";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    toast("Datei geladen – öffne sie, um die Alarme im Kalender zu speichern.");
+  });
+})();
 
 /* Init */
 function initApp() {
