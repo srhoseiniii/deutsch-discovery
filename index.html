@@ -1238,6 +1238,34 @@ html[data-theme="paper"] .home-logo {
   overflow: visible;
   max-width: 1600px;
 }
+/* ===== Auf- und zuklappbare Quellenauswahl (Buch -> Lektionen) ===== */
+.tsel { position: relative; flex: 1 1 240px; min-width: 0; }
+.tsel-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left;
+  padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.tsel-btn:hover { border-color: var(--border-strong); }
+.tsel-btn .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tsel-btn .chev { flex-shrink: 0; color: var(--text-soft); transition: transform .15s; }
+.tsel.open .tsel-btn .chev { transform: rotate(180deg); }
+.tsel-panel { display: none; position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 80;
+  max-height: min(65vh, 520px); overflow-y: auto; -webkit-overflow-scrolling: touch;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  box-shadow: 0 14px 36px rgba(0,0,0,.38); padding: 6px; }
+.tsel.open .tsel-panel { display: block; }
+.tsel-row, .tsel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+  padding: 10px 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px;
+  text-align: left; border-radius: 8px; cursor: pointer; }
+.tsel-row:hover, .tsel-head:hover { background: var(--accent-bg); }
+.tsel-row.sel { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.tsel-head { font-weight: 700; }
+.tsel-head .ttl { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tsel-head .arr { display: inline-block; width: 14px; flex-shrink: 0; color: var(--text-soft); transition: transform .15s; }
+.tsel-group.open > .tsel-head .arr { transform: rotate(90deg); }
+.tsel-cnt { color: var(--text-soft); font-size: 12.5px; font-weight: 400; flex-shrink: 0; }
+.tsel-sub { display: none; margin: 2px 0 6px 14px; padding-left: 6px; border-left: 2px solid var(--border); }
+.tsel-group.open > .tsel-sub { display: block; }
+.tsel-group .tsel-group > .tsel-head { font-weight: 600; font-size: 13.5px; }
+.tsel-sep { height: 1px; background: var(--border); margin: 6px 4px; }
 /* Desktop-Fix: alle Tabs sichtbar bzw. scrollbar statt abgeschnitten */
 .brand { flex-shrink: 0; }
 .nav-tabs {
@@ -2360,6 +2388,101 @@ window.addEventListener("popstate", (ev) => {
 });
 
 /* Populate Source Dropdowns */
+/* ===== Auf- und zuklappbare Quellenauswahl ===== */
+function srcTail(s) { return String(s.name || "").split(" · ").pop(); }
+function treeLabelFor(sel, v) {
+  if (v === "" || v == null) { const o = sel.options[0]; return o ? o.textContent : "Quelle wählen"; }
+  if (v === "review" || v === "all") { const o = [...sel.options].find(x => x.value === v); return o ? o.textContent : v; }
+  if (v.startsWith("book:")) return v.slice(5) + " · ganzes Buch";
+  if (v.startsWith("part:")) return v.slice(5);
+  const s = getAllSources().find(x => x.id === v);
+  return s ? `${bookNameOf(s)} › ${srcTail(s)}` : (([...sel.options].find(x => x.value === v) || {}).textContent || v);
+}
+function buildTreeSelect(sel) {
+  if (!sel || !sel.isConnected) return;
+  let w = sel._tree;
+  if (!w) {
+    const root = document.createElement("div");
+    root.className = "tsel select-wide";
+    root.innerHTML = `<button type="button" class="tsel-btn" aria-haspopup="true" aria-expanded="false"><span class="lbl"></span><span class="chev">▾</span></button><div class="tsel-panel" role="listbox"></div>`;
+    sel.insertAdjacentElement("afterend", root);
+    sel.style.display = "none";
+    w = sel._tree = { root, btn: root.querySelector(".tsel-btn"), panel: root.querySelector(".tsel-panel"), lbl: root.querySelector(".lbl") };
+    w.btn.addEventListener("click", () => {
+      const open = !root.classList.contains("open");
+      document.querySelectorAll(".tsel.open").forEach(x => { x.classList.remove("open"); x.querySelector(".tsel-btn").setAttribute("aria-expanded", "false"); });
+      if (open) {
+        renderTreePanel(sel); root.classList.add("open"); w.btn.setAttribute("aria-expanded", "true");
+        // Höhe an den freien Platz anpassen (unten kann die Navigationsleiste liegen)
+        const bn = document.querySelector(".bnav-btn"), bnBar = bn && bn.parentElement, navH = bnBar && getComputedStyle(bnBar).display !== "none" ? bnBar.offsetHeight : 0;
+        let r = w.btn.getBoundingClientRect(), avail = window.innerHeight - r.bottom - navH - 14;
+        if (avail < 280) { try { w.root.scrollIntoView({ block: "start" }); window.scrollBy(0, -76); } catch (_) {}
+          r = w.btn.getBoundingClientRect(); avail = window.innerHeight - r.bottom - navH - 14; }
+        w.panel.style.maxHeight = Math.max(200, Math.min(avail, 520)) + "px";
+        const cur = w.panel.querySelector(".tsel-row.sel"); if (cur) cur.scrollIntoView({ block: "nearest" });
+      }
+    });
+    w.panel.addEventListener("click", (e) => {
+      const head = e.target.closest("[data-tsel-toggle]");
+      if (head) {
+        const g = head.parentElement, wasOpen = g.classList.contains("open");
+        // nur eine Gruppe pro Ebene offen: Geschwister schließen
+        [...g.parentElement.children].forEach(c => { if (c !== g && c.classList && c.classList.contains("tsel-group")) c.classList.remove("open"); });
+        g.classList.toggle("open", !wasOpen);
+        return;
+      }
+      const row = e.target.closest("[data-tsel-val]");
+      if (row) {
+        sel.value = row.dataset.tselVal;
+        w.lbl.textContent = treeLabelFor(sel, sel.value);
+        root.classList.remove("open"); w.btn.setAttribute("aria-expanded", "false");
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+  }
+  w.lbl.textContent = treeLabelFor(sel, sel.value);
+}
+function renderTreePanel(sel) {
+  const w = sel._tree; if (!w) return;
+  const cur = sel.value;
+  const sources = getAllSources();
+  const total = sources.reduce((a, s) => a + s.cards.length, 0);
+  const row = (val, text, cnt) => `<button type="button" class="tsel-row ${val === cur ? "sel" : ""}" data-tsel-val="${esc(val)}"><span>${esc(text)}</span>${cnt != null ? `<span class="tsel-cnt">${cnt}</span>` : ""}</button>`;
+  const head = (text, cnt) => `<button type="button" class="tsel-head" data-tsel-toggle aria-expanded="false"><span class="ttl"><span class="arr">▸</span><span>${esc(text)}</span></span><span class="tsel-cnt">${cnt}</span></button>`;
+  let html = "";
+  const rev = [...sel.options].find(o => o.value === "review");
+  if (rev) html += row("review", rev.textContent, null);
+  html += row("all", `Alle Quellen`, total);
+  html += `<div class="tsel-sep"></div>`;
+  const books = [];
+  for (const s of sources) { const b = bookNameOf(s); if (!books.includes(b)) books.push(b); }
+  for (const b of books) {
+    const bs = sources.filter(x => bookNameOf(x) === b);
+    const cnt = bs.reduce((a, x) => a + x.cards.length, 0);
+    const parts = []; for (const x of bs) { const p = x.part || "Eigene Quellen"; if (!parts.includes(p)) parts.push(p); }
+    const inBook = cur === "book:" + b || bs.some(x => x.id === cur) || parts.some(p => cur === "part:" + p);
+    let inner = row("book:" + b, "Ganzes Buch", cnt);
+    const srcRow = (x) => row(x.id, srcTail(x), x.cards.length);
+    if (parts.length === 1) inner += bs.map(srcRow).join("");
+    else for (const p of parts) {
+      const ps = bs.filter(x => (x.part || "Eigene Quellen") === p);
+      if (ps.length === 1) inner += srcRow(ps[0]);
+      else {
+        const pc = ps.reduce((a, x) => a + x.cards.length, 0);
+        const inPart = cur === "part:" + p || ps.some(x => x.id === cur);
+        inner += `<div class="tsel-group ${inPart ? "open" : ""}">${head(p, pc)}<div class="tsel-sub">${row("part:" + p, "Alles aus diesem Abschnitt", pc)}${ps.map(srcRow).join("")}</div></div>`;
+      }
+    }
+    html += `<div class="tsel-group ${inBook ? "open" : ""}">${head(b, cnt)}<div class="tsel-sub">${inner}</div></div>`;
+  }
+  w.panel.innerHTML = html;
+}
+// Auswahl schließen bei Klick daneben / Escape
+document.addEventListener("pointerdown", (e) => {
+  document.querySelectorAll(".tsel.open").forEach(x => { if (!x.contains(e.target)) { x.classList.remove("open"); x.querySelector(".tsel-btn").setAttribute("aria-expanded", "false"); } });
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".tsel.open").forEach(x => x.classList.remove("open")); });
+
 function populateSourceSelect(sel, selectedVal, withReview = false) {
   const sources = getAllSources();
   const totalAll = sources.reduce((a, s) => a + s.cards.length, 0);
@@ -2390,6 +2513,7 @@ function populateSourceSelect(sel, selectedVal, withReview = false) {
   }
   sel.innerHTML = html;
   sel.value = [...sel.options].some(o => o.value === selectedVal) ? selectedVal : "all";
+  buildTreeSelect(sel);
 }
 
 /* ===== 1. LERNEN ===== */
@@ -2439,6 +2563,7 @@ function renderLearnPicker() {
   populateSourceSelect(sel, "");
   sel.insertAdjacentHTML("afterbegin", `<option value="">— Quelle wählen —</option>`);
   sel.value = "";
+  buildTreeSelect(sel);
   const start = (src) => {
     state.learnSource = src; state.learnSubcat = "all"; state.dueOnly = false;
     learnIndex = 0; openHelp.clear(); learnPicked = true; saveState(); renderLearn();
@@ -2502,17 +2627,17 @@ function renderLearn() {
 
   let detailsHtml = "";
   if (helpOpen.has("def")) {
-    detailsHtml += `<div class="detail-box"><div class="detail-label"><span>Definition (Deutsch)</span></div><div class="detail-text">${esc(card.def)}</div></div>`;
+    detailsHtml += `<div class="detail-box"><div class="detail-label"><span>Definition (Deutsch)</span></div><div class="detail-text">${shownDef(card) ? esc(shownDef(card)) : "Keine Definition hinterlegt."}</div></div>`;
   }
   if (helpOpen.has("syn")) {
     detailsHtml += `<div class="detail-box"><div class="detail-label"><span>Synonyme & Gegenteile</span></div>
       <div class="detail-text"><strong>=</strong> ${esc(card.syn || "—")}<br><strong>↔</strong> ${esc(card.ant || "—")}</div></div>`;
   }
   if (helpOpen.has("en")) {
-    detailsHtml += `<div class="detail-box"><div class="detail-label"><span>Englisch</span></div><div class="detail-text">${esc(card.en || "—")}</div></div>`;
+    detailsHtml += `<div class="detail-box"><div class="detail-label"><span>Englisch</span></div><div class="detail-text">${esc(realTrans(card.en, card.term) || "—")}</div></div>`;
   }
   if (helpOpen.has("fa")) {
-    detailsHtml += `<div class="detail-box"><div class="detail-label"><span>Persisch</span></div><div class="detail-fa">${esc(card.fa || "—")}</div></div>`;
+    detailsHtml += `<div class="detail-box"><div class="detail-label"><span>Persisch</span></div><div class="detail-fa">${esc(realTrans(card.fa, card.term) || "—")}</div></div>`;
   }
   if (helpOpen.has("ex")) {
     const origs = (card.origExamples || []).map((s, idx) =>
@@ -2714,6 +2839,7 @@ function renderPracticePicker() {
   populateSourceSelect(ps, "");
   ps.insertAdjacentHTML("afterbegin", `<option value="">— Quelle wählen —</option>`);
   ps.value = "";
+  buildTreeSelect(ps);
   const start = (src) => {
     state.practiceSource = src; practiceState.current = null; practiceState.articleItem = null;
     practicePicked = true; saveState(); renderPractice();
@@ -2749,6 +2875,30 @@ function renderPractice() {
   else startOrRenderArticles(pool, area);
 }
 
+function spellingHintHtml(t, target) {
+  const tl = target.toLowerCase().replace(/^(der|die|das)\s+/, "");
+  const safe = (x) => {
+    const v = String(x || "").trim();
+    if (!v || v === "—") return "";
+    const vl = v.toLowerCase();
+    if (vl === tl || (tl.length >= 3 && vl.includes(tl))) return "";   // würde die Lösung verraten
+    return v;
+  };
+  const def = isPlaceholderDef(t.def, t._srcName) ? "" : safe(t.def);
+  const en = safe(t.en), fa = safe(t.fa);
+  const syn = safe(t.syn);
+  let html = "";
+  if (def) html += `<div style="font-size:13.5px;color:var(--text-muted);margin-top:14px">${esc(def)}</div>`;
+  if (en) html += `<div style="font-size:12.5px;color:var(--text-soft);margin-top:${def ? 4 : 14}px">${esc(en)}</div>`;
+  if (fa) html += `<div style="font-size:13px;color:var(--text-soft);margin-top:4px;font-family:var(--font-fa);direction:rtl">${esc(fa)}</div>`;
+  if (syn) html += `<div style="font-size:12.5px;color:var(--text-soft);margin-top:4px">≈ ${esc(syn)}</div>`;
+  if (!html) {
+    const letters = target.replace(/\s/g, "").length, words = target.split(/\s+/).filter(Boolean).length;
+    html = `<div style="font-size:13px;color:var(--text-soft);margin-top:14px">${letters} Buchstaben${words > 1 ? " · " + words + " Wörter" : ""}</div>`;
+  }
+  return html;
+}
+
 function startOrRenderSpelling(pool, area, forceNew = false) {
   if (forceNew || !practiceState.current || !pool.some(c => c.id === practiceState.current.id)) {
     practiceState.current = pickRandom(pool);
@@ -2768,8 +2918,7 @@ function startOrRenderSpelling(pool, area, forceNew = false) {
 
       <div style="text-align:center;padding:24px 0 18px">
         <button class="btn btn-primary" id="spListenBtn">🔊 Begriff anhören</button>
-        <div style="font-size:13.5px;color:var(--text-muted);margin-top:14px">${esc(t.def)}</div>
-        <div style="font-size:12.5px;color:var(--text-soft);margin-top:4px">${esc(t.en || "")}</div>
+        ${spellingHintHtml(t, target)}
       </div>
 
       <form id="spForm" class="row-inline">
@@ -2866,7 +3015,7 @@ function startOrRenderArticles(pool, area, forceNew = false) {
       document.getElementById("artFeedback").innerHTML = `
         <div class="feedback-box ${isOk ? "ok" : "bad"}">
           <div class="feedback-title">${isOk ? "Richtig!" : `Falsch — richtig ist „${it.article} ${esc(it.noun)}“`}</div>
-          <div class="diff-row">${esc(it.card.def)}</div>
+          <div class="diff-row">${esc(shownDef(it.card))}</div>
           <div class="diff-row" style="font-family:var(--font-fa);direction:rtl;text-align:right;margin-top:6px">${esc(it.card.fa || "")}</div>
           <div class="row-inline" style="margin-top:14px;justify-content:flex-end">
             <button class="btn btn-sm btn-primary" id="artNextBtn">Nächstes Nomen →</button>
@@ -3103,7 +3252,7 @@ document.getElementById("sourceSearchInput").addEventListener("input", e => {
     <div class="sr-item">
       <div style="min-width:0">
         <strong>${esc(c.term)}</strong>
-        <small>${esc(c.def)}</small>
+        <small>${esc(shownDef(c))}</small>
         <small style="color:var(--text-soft)">${esc(c._srcName)}</small>
       </div>
       <button class="ex-say" data-say="${esc(c.term)}" title="Vorlesen">🔊</button>
@@ -3367,6 +3516,15 @@ document.getElementById("notifPermBtn").addEventListener("click", async () => {
   if (nativeLN()) {
     const ok = await scheduleNativeReminders(true);
     toast(ok ? "Alarme sind geplant – sie klingeln auch bei geschlossener App." : "Keine Erlaubnis für Benachrichtigungen erteilt.");
+    if (ok) {
+      try {   // Android 12+: minutengenaue Alarme brauchen die Einstellung „Wecker & Erinnerungen“
+        const ex = nativeLN().checkExactNotificationSetting ? await nativeLN().checkExactNotificationSetting() : null;
+        if (ex && ex.exact_alarm && ex.exact_alarm !== "granted") {
+          toast("Für minutengenaue Alarme bitte „Wecker & Erinnerungen“ erlauben.");
+          setTimeout(() => { try { nativeLN().changeExactNotificationSetting(); } catch (_) {} }, 1800);
+        }
+      } catch (_) {}
+    }
     return;
   }
   if (!("Notification" in window)) { toast("Dein Browser unterstützt keine Benachrichtigungen."); return; }
@@ -4030,7 +4188,7 @@ function renderDifficult() {
         <div class="fc-gram">${esc(cur.type || "")}${cur.grammar ? " · " + esc(cur.grammar) : ""}</div>
         <div class="detail-box" style="margin-top:16px;text-align:left">
           <div class="detail-label"><span>Definition &amp; Bedeutung</span></div>
-          <div class="detail-text">${esc(cur.def)}</div>
+          <div class="detail-text">${esc(shownDef(cur) || "—")}</div>
           ${cur.en ? `<div class="diff-row" style="color:var(--text-muted)">EN: ${esc(cur.en)}</div>` : ""}
           ${cur.fa ? `<div class="detail-fa" style="margin-top:6px">${esc(cur.fa)}</div>` : ""}
         </div>
@@ -4048,7 +4206,7 @@ function renderDifficult() {
           <div class="sr-item">
             <div>
               <strong>${esc(c.article ? c.article + " " : "")}${esc(c.term)}</strong>
-              <small>${esc(c._chapter || "")} · ${esc(c.def)}</small>
+              <small>${esc(c._chapter || "")}${shownDef(c) ? " · " + esc(shownDef(c)) : ""}</small>
             </div>
             <div class="row-inline">
               <button type="button" class="btn btn-sm" data-diff-jump="${i}">Anzeigen</button>
@@ -4166,10 +4324,19 @@ function cleanTermWithArticle(card) {
   return (art ? art + " " : "") + term;
 }
 
+// Definition ohne reine Quellenhinweise ("Lernwortschatz-Eintrag aus …")
+function shownDef(c) { return isPlaceholderDef(c && c.def, c && c._srcName) ? "" : String(c.def || ""); }
+// Übersetzung nur, wenn sie nicht einfach das deutsche Wort wiederholt
+function realTrans(x, term) {
+  const v = String(x || "").trim();
+  const t = String(term || "").split("/")[0].replace(/\*/g, "").trim().toLowerCase();
+  if (!v || v === "—" || v.toLowerCase() === t) return "";
+  return v;
+}
 function isPlaceholderDef(def, srcName) {
   const d = String(def || "").trim();
   if (!d || d === "—") return true;
-  if (/^Lernwortschatz aus /i.test(d)) return true;
+  if (/^(Lernwortschatz(-Eintrag)?|Eintrag)\s+aus\b/i.test(d)) return true;
   if (srcName && d.includes(srcName)) return true;
   return false;
 }
