@@ -1247,11 +1247,11 @@ html[data-theme="paper"] .home-logo {
 .tsel-btn .lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .tsel-btn .chev { flex-shrink: 0; color: var(--text-soft); transition: transform .15s; }
 .tsel.open .tsel-btn .chev { transform: rotate(180deg); }
-.tsel-panel { display: none; position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 80;
+.tsel-panel { display: none; position: fixed; z-index: 1000; box-sizing: border-box;
   max-height: min(65vh, 520px); overflow-y: auto; -webkit-overflow-scrolling: touch;
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
   box-shadow: 0 14px 36px rgba(0,0,0,.38); padding: 6px; }
-.tsel.open .tsel-panel { display: block; }
+.tsel-panel.show { display: block; }
 .tsel-row, .tsel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
   padding: 10px 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 14px;
   text-align: left; border-radius: 8px; cursor: pointer; }
@@ -2398,35 +2398,60 @@ function treeLabelFor(sel, v) {
   const s = getAllSources().find(x => x.id === v);
   return s ? `${bookNameOf(s)} › ${srcTail(s)}` : (([...sel.options].find(x => x.value === v) || {}).textContent || v);
 }
+function closeAllTsel() {
+  document.querySelectorAll(".tsel.open").forEach(x => { x.classList.remove("open"); const b = x.querySelector(".tsel-btn"); if (b) b.setAttribute("aria-expanded", "false"); });
+  document.querySelectorAll(".tsel-panel.show").forEach(x => x.classList.remove("show"));
+}
+function placeTreePanel(w) {
+  const r = w.btn.getBoundingClientRect();
+  const bn = document.querySelector(".bnav-btn"), bnBar = bn && bn.parentElement;
+  const navH = bnBar && getComputedStyle(bnBar).display !== "none" ? bnBar.offsetHeight : 0;
+  const vh = window.innerHeight, vw = window.innerWidth;
+  const below = vh - r.bottom - navH - 12, above = r.top - 12;
+  const pw = Math.min(Math.max(r.width, 260), vw - 16);
+  const left = Math.max(8, Math.min(r.left, vw - pw - 8));
+  const st = w.panel.style;
+  st.left = left + "px"; st.width = pw + "px";
+  if (below >= 240 || below >= above) {          // unter dem Knopf
+    st.top = (r.bottom + 6) + "px"; st.bottom = "auto";
+    st.maxHeight = Math.max(160, Math.min(below, 560)) + "px";
+  } else {                                        // zu wenig Platz unten -> nach oben öffnen
+    st.top = "auto"; st.bottom = (vh - r.top + 6) + "px";
+    st.maxHeight = Math.max(160, Math.min(above, 560)) + "px";
+  }
+}
 function buildTreeSelect(sel) {
   if (!sel || !sel.isConnected) return;
   let w = sel._tree;
   if (!w) {
+    // verwaiste Panels (Auswahl wurde neu gezeichnet) entfernen
+    document.querySelectorAll(".tsel-panel").forEach(pn => { if (!pn._root || !pn._root.isConnected) pn.remove(); });
     const root = document.createElement("div");
     root.className = "tsel select-wide";
-    root.innerHTML = `<button type="button" class="tsel-btn" aria-haspopup="true" aria-expanded="false"><span class="lbl"></span><span class="chev">▾</span></button><div class="tsel-panel" role="listbox"></div>`;
+    root.innerHTML = `<button type="button" class="tsel-btn" aria-haspopup="true" aria-expanded="false"><span class="lbl"></span><span class="chev">▾</span></button>`;
+    const panel = document.createElement("div");
+    panel.className = "tsel-panel"; panel.setAttribute("role", "listbox"); panel._root = root;
+    document.body.appendChild(panel);              // direkt im body: kein Elternelement kann es abschneiden
     sel.insertAdjacentElement("afterend", root);
     sel.style.display = "none";
-    w = sel._tree = { root, btn: root.querySelector(".tsel-btn"), panel: root.querySelector(".tsel-panel"), lbl: root.querySelector(".lbl") };
+    w = sel._tree = { root, btn: root.querySelector(".tsel-btn"), panel, lbl: root.querySelector(".lbl") };
     w.btn.addEventListener("click", () => {
-      const open = !root.classList.contains("open");
-      document.querySelectorAll(".tsel.open").forEach(x => { x.classList.remove("open"); x.querySelector(".tsel-btn").setAttribute("aria-expanded", "false"); });
+      const open = !panel.classList.contains("show");
+      closeAllTsel();
       if (open) {
-        renderTreePanel(sel); root.classList.add("open"); w.btn.setAttribute("aria-expanded", "true");
-        // Höhe an den freien Platz anpassen (unten kann die Navigationsleiste liegen)
-        const bn = document.querySelector(".bnav-btn"), bnBar = bn && bn.parentElement, navH = bnBar && getComputedStyle(bnBar).display !== "none" ? bnBar.offsetHeight : 0;
-        let r = w.btn.getBoundingClientRect(), avail = window.innerHeight - r.bottom - navH - 14;
-        if (avail < 280) { try { w.root.scrollIntoView({ block: "start" }); window.scrollBy(0, -76); } catch (_) {}
-          r = w.btn.getBoundingClientRect(); avail = window.innerHeight - r.bottom - navH - 14; }
-        w.panel.style.maxHeight = Math.max(200, Math.min(avail, 520)) + "px";
-        const cur = w.panel.querySelector(".tsel-row.sel"); if (cur) cur.scrollIntoView({ block: "nearest" });
+        renderTreePanel(sel);
+        root.classList.add("open"); panel.classList.add("show"); w.btn.setAttribute("aria-expanded", "true");
+        // Ist der Knopf weit unten, zuerst nach oben scrollen, damit die Liste genug Platz hat
+        const r0 = w.btn.getBoundingClientRect();
+        if (window.innerHeight - r0.bottom < 300) { try { root.scrollIntoView({ block: "start" }); window.scrollBy(0, -76); } catch (_) {} }
+        placeTreePanel(w);
+        const cur = panel.querySelector(".tsel-row.sel"); if (cur) cur.scrollIntoView({ block: "nearest" });
       }
     });
-    w.panel.addEventListener("click", (e) => {
+    panel.addEventListener("click", (e) => {
       const head = e.target.closest("[data-tsel-toggle]");
       if (head) {
         const g = head.parentElement, wasOpen = g.classList.contains("open");
-        // nur eine Gruppe pro Ebene offen: Geschwister schließen
         [...g.parentElement.children].forEach(c => { if (c !== g && c.classList && c.classList.contains("tsel-group")) c.classList.remove("open"); });
         g.classList.toggle("open", !wasOpen);
         return;
@@ -2435,7 +2460,7 @@ function buildTreeSelect(sel) {
       if (row) {
         sel.value = row.dataset.tselVal;
         w.lbl.textContent = treeLabelFor(sel, sel.value);
-        root.classList.remove("open"); w.btn.setAttribute("aria-expanded", "false");
+        closeAllTsel();
         sel.dispatchEvent(new Event("change", { bubbles: true }));
       }
     });
@@ -2479,9 +2504,19 @@ function renderTreePanel(sel) {
 }
 // Auswahl schließen bei Klick daneben / Escape
 document.addEventListener("pointerdown", (e) => {
-  document.querySelectorAll(".tsel.open").forEach(x => { if (!x.contains(e.target)) { x.classList.remove("open"); x.querySelector(".tsel-btn").setAttribute("aria-expanded", "false"); } });
+  if (!e.target.closest(".tsel, .tsel-panel")) closeAllTsel();
 }, true);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".tsel.open").forEach(x => x.classList.remove("open")); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeAllTsel(); });
+// Position nachführen, wenn gescrollt/gedreht wird (Panel ist am Bildschirm fixiert)
+function _repositionTsel(ev) {
+  if (ev && ev.target && ev.target.closest && ev.target.closest(".tsel-panel")) return;   // Scrollen innerhalb der Liste
+  document.querySelectorAll(".tsel-panel.show").forEach(pn => {
+    const root = pn._root; if (!root || !root.isConnected) { pn.classList.remove("show"); return; }
+    const sel = root.previousElementSibling; if (sel && sel._tree) placeTreePanel(sel._tree);
+  });
+}
+window.addEventListener("scroll", _repositionTsel, true);
+window.addEventListener("resize", _repositionTsel);
 
 function populateSourceSelect(sel, selectedVal, withReview = false) {
   const sources = getAllSources();
